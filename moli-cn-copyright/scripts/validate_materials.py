@@ -1165,7 +1165,7 @@ class CopyrightValidator:
                     for f in (run.font.name, ea):
                         if f:
                             fonts_used.add(str(f).lower())
-            has_songti = any('song' in f or '宋' in f for f in fonts_used)
+            has_songti = any('song' in f or '宋' in f or 'simsun' in f for f in fonts_used)
             has_heiti = any('hei' in f or '黑' in f for f in fonts_used)
             details.append(f"字体: {', '.join(sorted(fonts_used)[:5]) or '未检测'}")
             if has_songti:
@@ -1185,7 +1185,12 @@ class CopyrightValidator:
             else:
                 problems.append(f"页边距应 左右3.17/上下2.54cm，当前 左{l:.2f} 右{r:.2f} 上{t:.2f} 下{b:.2f}")
 
-            hdr_text = ''.join(p.text for p in sec.header.paragraphs).strip()
+            hdr_parts = [p.text for p in sec.header.paragraphs]
+            for tbl in sec.header.tables:  # 页眉常以无边框表格排版，名称在单元格内
+                for row in tbl.rows:
+                    for cell in row.cells:
+                        hdr_parts.append(cell.text)
+            hdr_text = ''.join(hdr_parts).strip()
             if self.software_name and self.software_name.replace(' ', '') in hdr_text.replace(' ', ''):
                 details.append("页眉含软件名称 ✅")
             else:
