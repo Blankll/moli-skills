@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import html
+import math
 import re
 import shutil
 import subprocess
@@ -18,7 +19,7 @@ from common import ensure_dir, read_json, safe_filename
 try:
     from docx import Document
     from docx.enum.section import WD_SECTION
-    from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK, WD_LINE_SPACING
+    from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK, WD_LINE_SPACING, WD_TAB_ALIGNMENT, WD_TAB_LEADER
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
     from docx.shared import Cm, Inches, Pt, RGBColor
@@ -159,10 +160,12 @@ def set_run_font(run: Any, name: str, size_pt: float) -> None:
         pass
 
 
-def set_normal_font(document: Any, name: str = "SimSun", size_pt: float = 10.5) -> None:
+def set_normal_font(document: Any, name: str = "SimSun", size_pt: float = 10.5, line_spacing: float | None = None) -> None:
     style = document.styles["Normal"]
     style.font.name = name
     style.font.size = Pt(size_pt)
+    if line_spacing:
+        style.paragraph_format.line_spacing = line_spacing
     try:
         style.font.color.rgb = RGBColor(0, 0, 0)
     except Exception:
@@ -574,12 +577,15 @@ def add_markdown_table(document: Any, rows: list[list[str]]) -> None:
         return
     table = document.add_table(rows=1, cols=len(rows[0]))
     table.style = "Table Grid"
-    for idx, text in enumerate(rows[0]):
-        table.rows[0].cells[idx].text = strip_markdown_links(text)
-    for row in rows[1:]:
-        cells = table.add_row().cells
+    for r_idx, row in enumerate(rows):
+        cells = table.rows[0].cells if r_idx == 0 else table.add_row().cells
         for idx, text in enumerate(row[: len(cells)]):
-            cells[idx].text = strip_markdown_links(text)
+            cell = cells[idx]
+            cell.text = strip_markdown_links(text)
+            for cp in cell.paragraphs:
+                for run in cp.runs:
+                    set_run_font(run, "SimSun", 10.5)
+                    run.font.bold = r_idx == 0
 
 
 def parse_table_line(line: str) -> list[str]:
@@ -727,22 +733,60 @@ def insert_manual_cover(document: Any, software_name: str, version: str, copyrig
         anchor.addprevious(el)
 
 
+def estimate_heading_pages(document: Any, body_first: Any) -> dict:
+    """按内容量估算各标题页码（封面 1 页 + 目录 1 页，正文从第 3 页起）。
+
+    打开文档更新 TOC 域后页码会被精确值覆盖，此处预填只为未更新域时的完整观感。
+    """
+    LINES_PER_PAGE = 36   # 12pt × 1.5 行距，A4 可用高度
+    CHARS_PER_LINE = 34   # 14.66cm 版心宽 ≈ 34 个中文字符
+    page_of, page_by_text = {}, {}
+    cum = 0.0
+    started = False
+    for p in document.paragraphs:
+        if p._p is body_first._p:
+            started = True
+        if not started:
+            continue
+        text = p.text.strip()
+        if p.style.name.startswith("Heading"):
+            page = 2 + int(cum // LINES_PER_PAGE)
+            page_of[p._p] = page
+            page_by_text.setdefault(text, page)
+            cum += 1.6  # 标题行 + 段前后间距折算
+        elif text:
+            cum += max(1, math.ceil(len(text) / CHARS_PER_LINE))
+        else:
+            cum += 0.6
+    return page_by_text
+
+
 def insert_manual_toc(document: Any) -> None:
     headings = [p for p in document.paragraphs if p.style and p.style.name.startswith("Heading")]
     if not headings:
         return
     body_first = headings[0]  # 封面标题不再作为 Heading，首个标题即正文第一章
+    page_by_text = estimate_heading_pages(document, body_first)
+
+    def entry_para(entry_text: str) -> Any:
+        ep = body_first.insert_paragraph_before("")
+        pf = ep.paragraph_format
+        pf.tab_stops.add_tab_stop(Cm(14.66), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
+        r = ep.add_run(entry_text)
+        set_run_font(r, "SimSun", MANUAL_BODY_SIZE)
+        page = page_by_text.get(entry_text)
+        rt = ep.add_run(f"\t{page if page else 3}")
+        set_run_font(rt, "SimSun", MANUAL_BODY_SIZE)
+        return ep
+
     mulu = body_first.insert_paragraph_before("目录")
     mulu.style = document.styles["Heading 1"]
     entries = [p.text.strip() for p in headings]
     first_entry_para = body_first.insert_paragraph_before("")
     first_entry_para._p.append(make_toc_field_run())
-    run = first_entry_para.add_run(entries[0] + "\t ")
-    set_run_font(run, "SimSun", MANUAL_BODY_SIZE)
+    entry_para(entries[0])
     for entry in entries[1:]:
-        ep = body_first.insert_paragraph_before("")
-        er = ep.add_run(entry + "\t ")
-        set_run_font(er, "SimSun", MANUAL_BODY_SIZE)
+        entry_para(entry)
     end_para = body_first.insert_paragraph_before("")
     end_para._p.append(make_field_end_run())
     br_para = body_first.insert_paragraph_before("")
@@ -755,6 +799,8 @@ def set_manual_heading_font(document: Any) -> None:
         if not style_name.startswith("Heading"):
             continue
         level = style_name.replace("Heading ", "")
+        p.paragraph_format.space_before = Pt(12)
+        p.paragraph_format.space_after = Pt(6)
         for run in p.runs:
             run.font.name = "SimHei"
             run.font.bold = True
@@ -823,7 +869,7 @@ def build_manual_docx_python(
 ) -> None:
     document = Document()
     configure_a4(document)
-    set_normal_font(document, "SimSun", MANUAL_BODY_SIZE)
+    set_normal_font(document, "SimSun", MANUAL_BODY_SIZE, line_spacing=1.5)
     set_style_black(document)
     set_manual_header(document, software_name, version)
     lines = md_path.read_text(encoding="utf-8").splitlines()
@@ -885,6 +931,8 @@ def build_manual_docx_python(
         p = document.add_paragraph()
         run = p.add_run(stripped)
         set_run_font(run, "SimSun", MANUAL_BODY_SIZE)
+        if not stripped.startswith("【截图"):
+            p.paragraph_format.first_line_indent = Pt(24)  # 首行缩进 2 字符
     flush_table()
     apply_manual_structure(document, software_name, version, copyright_holder, completion_date)
     force_black_document(document)
