@@ -132,7 +132,7 @@ docs/moli/copyright-v1/
 - 正文字体：宋体 12pt（小四）
 - 正文行距：1.5 倍行距
 - 段落缩进：首行缩进 2 字符
-- 标题字体：黑体 16pt（三号）一级 / 14pt（四号）二级，加粗
+- 标题字体：黑体加粗——封面主标题 22pt / 封面文档类型 18pt / 一级标题 18pt / 二级标题 14pt（口径③固化过审实践）
 - 标题颜色：黑色
 - 页眉：软件全称 + 版本号，宋体 9pt
 - 页眉页码：使用 Word 域代码 PAGE/NUMPAGES
@@ -329,22 +329,28 @@ docs/moli/
 用户告知 review 完成后，Agent 自动运行验证。如果发现 R-MA-14 标点符号混用问题，自动运行 `--fix-punctuation` 修复后重新验证。
 
 ```bash
-# 先验证
+# 先验证（--output 强制落盘，报告留在 copyright-vN/验证报告.md；--expected-pages 取 代码提取清单 的 total_pages）
 python3 $MOLI_SKILLS_DIR/moli-cn-copyright/scripts/validate_materials.py \
   --workdir docs/moli/copyright-v1/正式资料 \
-  --software-name "xxx软件" \
-  --version V1.0
+  --software-name "统一名称" \
+  --version V1.0 \
+  --expected-pages <全量抽取代码页数> \
+  --output docs/moli/copyright-v1/验证报告.md
 
 # 如果有标点问题，自动修复
 python3 $MOLI_SKILLS_DIR/moli-cn-copyright/scripts/validate_materials.py \
   --workdir docs/moli/copyright-v1/正式资料 --fix-punctuation
 
-# 重新验证
+# 重新验证（覆盖落盘报告）
 python3 $MOLI_SKILLS_DIR/moli-cn-copyright/scripts/validate_materials.py \
   --workdir docs/moli/copyright-v1/正式资料 \
-  --software-name "xxx软件" \
-  --version V1.0
+  --software-name "统一名称" \
+  --version V1.0 \
+  --expected-pages <全量抽取代码页数> \
+  --output docs/moli/copyright-v1/验证报告.md
 ```
+
+**报告必须落盘**：每次验证都以 `--output` 覆盖保存到 `docs/moli/copyright-vN/验证报告.md`，没有落盘报告视为 validate 步骤未执行。`--software-name` 传统一名称（口径①），一旦确认，所有材料（申请表信息.txt、文件名、源代码 PDF 页眉、手册标题/页眉、截图）必须用同一名称，禁止混用后缀。
 
 将结果以可读格式呈现给用户：
 
@@ -388,7 +394,7 @@ python3 $MOLI_SKILLS_DIR/moli-cn-copyright/scripts/validate_materials.py \
 | 脚本 | 用途 |
 |---|---|
 | `build_source_pdf.py` | 源代码 PDF 唯一排版脚本（金标准版式，零注释零标记行） |
-| `validate_materials.py` | 33 条规则合规验证 |
+| `validate_materials.py` | 32 条规则合规验证（含 R-AP-06 页数口径） |
 | `build_docx_from_md.py` | Markdown → 正式 DOCX |
 | `extract_code_material.py` | 抽取代码并排版 |
 | `check_environment.py` | 环境检测 |

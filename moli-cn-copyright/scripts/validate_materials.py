@@ -708,14 +708,22 @@ class CopyrightValidator:
         ))
 
     def _rule_app_software_name_format(self):
-        """R-AP-03: 软件全称以"软件"结尾"""
+        """R-AP-03: 名称后缀与软件形态匹配（软件/App/平台等），确认后全材料统一"""
         if not self.software_name:
             return
-        passed = self.software_name.endswith('软件')
+        if self.software_name.endswith('软件'):
+            passed, detail = True, f"当前: {self.software_name} ✅"
+        else:
+            # 口径①：名称后缀按软件形态定（移动端 App、桌面端 软件、平台等），
+            # 一经确认全部材料统一；非「软件」后缀时降为警告，提示 portal 表单校验兼容性
+            passed, detail = True, (
+                f"当前: {self.software_name} ⚠️ 非「软件」后缀，"
+                "请确认 portal 申请表校验兼容，且该名称在全部材料中统一使用"
+            )
         self.results.append(CheckResult(
-            "R-AP-03", passed, "error",
-            "软件全称以「软件」结尾",
-            f"当前: {self.software_name} {'✅' if passed else '❌ 必须以「软件」结尾'}"
+            "R-AP-03", passed, "warning" if '⚠️' in detail else "info",
+            "软件全称后缀与形态匹配（统一名称口径）",
+            detail
         ))
 
     def _rule_app_version_format(self):
@@ -1059,45 +1067,28 @@ class CopyrightValidator:
             return 0
 
     def _rule_file_naming(self):
-        """R-CO-03: 文件名规范"""
+        """R-CO-03: 文件名规范（只检查本技能产物，Receipt/用户中心等外来 PDF 一律忽略）"""
         workdir = Path(self.workdir)
         issues = []
-        # 检查 PDF - 排除临时文件
-        pdfs = [f for f in workdir.glob('*.pdf') if not f.name.startswith('~') and not f.name.startswith('.~')]
-        for pdf in pdfs:
-            stem = pdf.stem
-            if self.software_name:
-                sn = self.software_name.replace(' ', '')
-                if sn not in stem.replace(' ', ''):
-                    issues.append(f"PDF文件名缺软件名称: {pdf.name}")
-            if '源代码' not in stem and '源码' not in stem:
-                issues.append(f"PDF文件名应含「源代码」: {pdf.name}")
-        # 检查 DOCX
-        docxs = [f for f in workdir.glob('*.docx') if not f.name.startswith('~') and not f.name.startswith('.~')]
-        for docx in docxs:
-            stem = docx.stem
-            if self.software_name:
-                sn = self.software_name.replace(' ', '')
-                if sn not in stem.replace(' ', ''):
-                    issues.append(f"DOCX文件名缺软件名称: {docx.name}")
-            if '操作手册' not in stem and '用户手册' not in stem and '手册' not in stem:
-                issues.append(f"DOCX文件名应含「操作手册」: {docx.name}")
-        # 检查 DOCX
-        docxs = list(workdir.glob('*.docx'))
-        for docx in docxs:
-            name = docx.name
-            stem = docx.stem
-            if self.software_name:
-                sn_chars = self.software_name.replace(' ', '')
-                name_clean = stem.replace(' ', '')
-                if sn_chars not in name_clean:
-                    issues.append(f"DOCX文件名缺软件名称: {name}")
-            if '操作手册' not in stem and '用户手册' not in stem and '手册' not in stem:
-                issues.append(f"DOCX文件名应含「操作手册」: {name}")
-        
+        sn = self.software_name.replace(' ', '') if self.software_name else None
+        groups = {
+            '源代码': list(workdir.glob('*源代码*.pdf')) + list(workdir.glob('*源码*.pdf')),
+            '操作手册': list(workdir.glob('*手册*.docx')) + list(workdir.glob('*手册*.pdf')),
+        }
+        for kind, files in groups.items():
+            if not files:
+                continue  # 存在性由 R-SC-01 / R-MA-01 负责
+            for f in files:
+                if f.name.startswith('~') or f.name.startswith('.~'):
+                    continue
+                if sn and sn not in f.stem.replace(' ', ''):
+                    issues.append(f"{kind}文件名缺软件名称: {f.name}")
+                if self.version and self.version not in f.stem and 'V1.0' not in f.stem:
+                    issues.append(f"{kind}文件名建议含版本号 {self.version}: {f.name}")
+
         passed = len(issues) == 0
         detail = "✅ 文件名规范" if passed else "❌ " + "; ".join(issues[:3])
-        self.results.append(CheckResult("R-CO-03", passed, "warning", "文件名规范（含软件名称+文档类型）", detail))
+        self.results.append(CheckResult("R-CO-03", passed, "warning", "文件名规范（含软件名称+版本号，仅查本技能产物）", detail))
 
     def _rule_app_date_logic(self):
         """R-AP-05: 日期逻辑正确（开发完成 ≤ 首次发表日期 < 申请日期）"""
@@ -1119,44 +1110,94 @@ class CopyrightValidator:
                 "未找到足够日期信息进行自动校验，请人工确认"
             ))
 
+    def _rule_app_page_count(self):
+        """R-AP-06: 页数=全量抽取代码材料的总页数（口径②，需 --expected-pages 提供参照值）"""
+        if not self._application_txt_path or not getattr(self, 'expected_pages', None):
+            return
+        text = open(self._application_txt_path, encoding='utf-8').read()
+        m = re.search(r'页数[：:]\s*(\d+)', text)
+        if not m:
+            self.results.append(CheckResult(
+                "R-AP-06", False, "error",
+                "申请表页数=全量抽取代码页数",
+                "❌ 申请表信息.txt 未找到「页数」字段"
+            ))
+            return
+        actual = int(m.group(1))
+        passed = actual == int(self.expected_pages)
+        detail = f"申请表: {actual} | 全量抽取: {self.expected_pages} {'✅' if passed else '❌ 口径为代码提取清单 total_pages（全量），非提交PDF的60页'}"
+        self.results.append(CheckResult("R-AP-06", passed, "error", "申请表页数=全量抽取代码页数", detail))
+
     def _rule_manual_formatting(self):
-        """R-MA-07: 手册排版规范（字体/行距/缩进）"""
+        """R-MA-07: 手册排版规范（口径③=过审实践：封面22pt/正文宋体12pt/黑体标题/页边距3.17·2.54/页眉含名称）"""
         if not self._manual_docx_path:
             return
         try:
             from docx import Document
+            from docx.oxml.ns import qn as _qn
             doc = Document(str(self._manual_docx_path))
-            sample_para = None
+            details, problems = [], []
+
+            # 字号普查：正文=出现最多的字号；封面主标题=最大字号
+            size_chars = {}
             for p in doc.paragraphs:
-                if p.text.strip() and len(p.text) > 20:
-                    sample_para = p
-                    break
-            if sample_para:
-                pf = sample_para.paragraph_format
-                fi = pf.first_line_indent
-                ls = pf.line_spacing
-                # Check font
-                fonts_used = set()
-                for p in doc.paragraphs[:50]:
-                    for run in p.runs:
-                        if run.font.name:
-                            fonts_used.add(run.font.name.lower())
-                has_songti = any('song' in f or '宋' in f or 'simsun' in f for f in fonts_used)
-                has_heitii = any('hei' in f or '黑' in f or 'simhei' in f for f in fonts_used)
-                details = []
-                details.append(f"字体: {', '.join(list(fonts_used)[:5]) or '未检测'}")
-                if fi:
-                    details.append(f"首行缩进: {'✅' if fi > 0 else '❌ 建议首行缩进2字符'}")
-                details.append(f"标题字体(黑体): {'✅' if has_heitii else '⚠️ 建议标题使用黑体'}")
-                details.append(f"正文字体(宋体): {'✅' if has_songti else '⚠️ 建议正文使用宋体'}")
-                passed = has_songti or has_heitii
-                self.results.append(CheckResult(
-                    "R-MA-07", passed, "warning",
-                    "手册排版规范（宋体正文/黑体标题/首行缩进）",
-                    " | ".join(details)
-                ))
+                for run in p.runs:
+                    sz = round(run.font.size.pt, 1) if run.font.size else None
+                    if sz:
+                        size_chars[sz] = size_chars.get(sz, 0) + len(run.text)
+            body_size = max(size_chars, key=lambda s: size_chars[s]) if size_chars else None
+            top_size = max(size_chars) if size_chars else None
+            if body_size and abs(body_size - 12.0) <= 0.5:
+                details.append(f"正文字号 {body_size}pt ✅")
             else:
-                self.results.append(CheckResult("R-MA-07", True, "info", "手册排版规范", "未找到足够内容样本"))
+                problems.append(f"正文字号应为 12pt（小四），当前 {body_size}pt")
+            if top_size and top_size >= 21.5:
+                details.append(f"封面主标题 {top_size}pt ✅")
+            else:
+                problems.append(f"封面主标题应为 22pt，当前最大字号 {top_size}pt")
+
+            fonts_used = set()
+            for p in doc.paragraphs:
+                for run in p.runs:
+                    ea = None
+                    if run.font.element.rPr is not None and run.font.element.rPr.rFonts is not None:
+                        ea = run.font.element.rPr.rFonts.get(_qn('w:eastAsia'))
+                    for f in (run.font.name, ea):
+                        if f:
+                            fonts_used.add(str(f).lower())
+            has_songti = any('song' in f or '宋' in f for f in fonts_used)
+            has_heiti = any('hei' in f or '黑' in f for f in fonts_used)
+            details.append(f"字体: {', '.join(sorted(fonts_used)[:5]) or '未检测'}")
+            if has_songti:
+                details.append("正文字体(宋体) ✅")
+            else:
+                problems.append("正文应使用宋体")
+            if has_heiti:
+                details.append("标题字体(黑体) ✅")
+            else:
+                problems.append("标题应使用黑体")
+
+            sec = doc.sections[0]
+            l, r = sec.left_margin.cm, sec.right_margin.cm
+            t, b = sec.top_margin.cm, sec.bottom_margin.cm
+            if abs(l - 3.17) <= 0.1 and abs(r - 3.17) <= 0.1 and abs(t - 2.54) <= 0.1 and abs(b - 2.54) <= 0.1:
+                details.append("页边距 左右3.17/上下2.54cm ✅")
+            else:
+                problems.append(f"页边距应 左右3.17/上下2.54cm，当前 左{l:.2f} 右{r:.2f} 上{t:.2f} 下{b:.2f}")
+
+            hdr_text = ''.join(p.text for p in sec.header.paragraphs).strip()
+            if self.software_name and self.software_name.replace(' ', '') in hdr_text.replace(' ', ''):
+                details.append("页眉含软件名称 ✅")
+            else:
+                problems.append(f"页眉应含软件全称+版本号，当前页眉: {hdr_text[:20] or '（空）'}")
+
+            passed = len(problems) == 0
+            detail = " | ".join(details + [f"❌ {p}" for p in problems])
+            self.results.append(CheckResult(
+                "R-MA-07", passed, "error",
+                "手册排版规范（封面22pt/宋体12pt正文/黑体标题/页边距/页眉名称）",
+                detail
+            ))
         except Exception:
             self.results.append(CheckResult("R-MA-07", True, "info", "手册排版规范", "无法解析DOCX格式"))
 
@@ -1177,6 +1218,10 @@ class CopyrightValidator:
             text = self._read_docx_text(self._manual_docx_path)
             if self.software_name not in text:
                 issues.append("操作手册正文/页眉")
+        if self._application_txt_path:
+            text = open(self._application_txt_path, encoding='utf-8').read()
+            if self.software_name not in text:
+                issues.append("申请表信息.txt")
 
         passed = len(issues) == 0
         detail = f"软件名称: {self.software_name}"
@@ -1304,6 +1349,7 @@ class CopyrightValidator:
         self._rule_app_software_name_format()
         self._rule_app_version_format()
         self._rule_app_date_logic()
+        self._rule_app_page_count()
 
         # Phase 4: Consistency
         self._rule_consistency_name_across_docs()
@@ -1435,6 +1481,8 @@ def main():
                         help='输出报告到文件（可选）')
     parser.add_argument('--fix-punctuation', action='store_true',
                         help='修复中文正文中混用的半角标点为全角')
+    parser.add_argument('--expected-pages', type=int, default=None,
+                        help='全量抽取代码材料总页数（代码提取清单 total_pages），提供后启用 R-AP-06 页数口径校验')
 
     args = parser.parse_args()
 
@@ -1453,6 +1501,7 @@ def main():
             print("✅ 标点符号已全部为全角，无需修复")
         sys.exit(0)
 
+    validator.expected_pages = args.expected_pages
     validator.run_all()
 
     report = validator.print_report(format=args.format)
