@@ -7,7 +7,7 @@
 
 示例:
   moli copyright validate --workdir docs/moli/copyright-latest/正式资料
-  moli copyright validate --software-name "山野集-菌迹软件" --version V1.0
+  moli copyright validate --software-name "示例软件" --version V1.0
 """
 
 import os
