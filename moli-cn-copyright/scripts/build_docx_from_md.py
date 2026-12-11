@@ -18,7 +18,7 @@ from common import ensure_dir, read_json, safe_filename
 try:
     from docx import Document
     from docx.enum.section import WD_SECTION
-    from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING
+    from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK, WD_LINE_SPACING
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
     from docx.shared import Cm, Inches, Pt, RGBColor
@@ -211,7 +211,7 @@ def configure_a4(document: Any) -> None:
     section.top_margin = Cm(2.54)
     section.bottom_margin = Cm(2.54)
     section.left_margin = Cm(3.17)
-    section.right_margin = Cm(2.54)
+    section.right_margin = Cm(3.17)
 
 
 def configure_code_a4(document: Any) -> None:
@@ -590,20 +590,190 @@ def add_image(document: Any, image_path: Path) -> None:
     if not image_path.exists():
         p = document.add_paragraph()
         run = p.add_run(f"[截图缺失：{image_path}]")
-        set_run_font(run, "SimSun", 10.5)
+        set_run_font(run, "SimSun", MANUAL_BODY_SIZE)
         return
     try:
         document.add_picture(str(image_path), width=Inches(5.8))
     except Exception:
         p = document.add_paragraph()
         run = p.add_run(f"[截图无法插入：{image_path}]")
-        set_run_font(run, "SimSun", 10.5)
+        set_run_font(run, "SimSun", MANUAL_BODY_SIZE)
 
 
-def build_manual_docx_python(md_path: Path, out_path: Path, base_dir: Path, software_name: str, version: str) -> None:
+# ── 操作手册版式（口径③ = 过审实践）：封面主标题 22pt / 一级标题 18pt / 二级 14pt / 正文宋体 12pt ──
+MANUAL_BODY_SIZE = 12.0
+MANUAL_COVER_TITLE_SIZE = 22.0
+MANUAL_H1_SIZE = 18.0
+MANUAL_H2_SIZE = 18.0
+MANUAL_H3_SIZE = 14.0
+
+
+def make_toc_field_run() -> Any:
+    run = OxmlElement("w:r")
+    begin = OxmlElement("w:fldChar")
+    begin.set(qn("w:fldCharType"), "begin")
+    instr = OxmlElement("w:instrText")
+    instr.set(qn("xml:space"), "preserve")
+    instr.text = ' TOC \\o "1-3" \\h \\z \\u '
+    separate = OxmlElement("w:fldChar")
+    separate.set(qn("w:fldCharType"), "separate")
+    run.append(begin)
+    run.append(instr)
+    run.append(separate)
+    return run
+
+
+def make_field_end_run() -> Any:
+    run = OxmlElement("w:r")
+    end = OxmlElement("w:fldChar")
+    end.set(qn("w:fldCharType"), "end")
+    run.append(end)
+    return run
+
+
+def literalize_numbering(document: Any) -> None:
+    """List Number 自动编号还原为字面编号，每章从 1 重新计数（Word 自动编号会跨章续号）。"""
+    counter = 0
+    for p in document.paragraphs:
+        style_name = p.style.name if p.style else ""
+        if style_name.startswith("Heading"):
+            counter = 0
+            continue
+        if style_name == "List Number":
+            counter += 1
+            p.style = document.styles["Normal"]
+            first_run = p.runs[0] if p.runs else p.add_run("")
+            first_run.text = f"{counter}. {first_run.text}"
+            for run in p.runs:
+                set_run_font(run, "SimSun", MANUAL_BODY_SIZE)
+
+
+def insert_manual_cover(document: Any, software_name: str, version: str, copyright_holder: str, compile_date: str) -> None:
+    title_para = document.paragraphs[0]
+    cover_lines = [f"软件名称：{software_name}", f"版本号：{version}"]
+    if copyright_holder:
+        cover_lines.append(f"著作权人：{copyright_holder}")
+    if compile_date:
+        cover_lines.append(f"编写日期：{compile_date}")
+    new_paras = []
+    for line in cover_lines:
+        p = document.add_paragraph(line)
+        p.style = document.styles["Normal"]
+        for run in p.runs:
+            set_run_font(run, "SimSun", MANUAL_BODY_SIZE)
+        new_paras.append(p._p)
+    br = document.add_paragraph()
+    br.add_run().add_break(WD_BREAK.PAGE)
+    new_paras.append(br._p)
+    anchor = title_para._p
+    for el in reversed(new_paras):
+        anchor.addnext(el)
+
+
+def insert_manual_toc(document: Any) -> None:
+    headings = [p for p in document.paragraphs if p.style and p.style.name.startswith("Heading")]
+    if len(headings) < 2:
+        return
+    body_first = headings[1]  # 第一个标题为封面主标题，正文从第二个标题开始
+    mulu = body_first.insert_paragraph_before("目录")
+    mulu.style = document.styles["Heading 1"]
+    entries = [p.text.strip() for p in headings]
+    first_entry_para = body_first.insert_paragraph_before("")
+    first_entry_para._p.append(make_toc_field_run())
+    run = first_entry_para.add_run(entries[0] + "\t ")
+    set_run_font(run, "SimSun", MANUAL_BODY_SIZE)
+    for entry in entries[1:]:
+        ep = body_first.insert_paragraph_before("")
+        er = ep.add_run(entry + "\t ")
+        set_run_font(er, "SimSun", MANUAL_BODY_SIZE)
+    end_para = body_first.insert_paragraph_before("")
+    end_para._p.append(make_field_end_run())
+    br_para = body_first.insert_paragraph_before("")
+    br_para.add_run().add_break(WD_BREAK.PAGE)
+
+
+def set_manual_heading_font(document: Any) -> None:
+    first_h1_seen = False
+    for p in document.paragraphs:
+        style_name = p.style.name if p.style else ""
+        if not style_name.startswith("Heading"):
+            continue
+        level = style_name.replace("Heading ", "")
+        for run in p.runs:
+            run.font.name = "SimHei"
+            run.font.bold = True
+            run.font.color.rgb = RGBColor(0, 0, 0)
+            rpr = run._element.get_or_add_rPr()
+            rfonts = rpr.find(qn("w:rFonts"))
+            if rfonts is None:
+                rfonts = OxmlElement("w:rFonts")
+                rpr.append(rfonts)
+            rfonts.set(qn("w:ascii"), "SimHei")
+            rfonts.set(qn("w:hAnsi"), "SimHei")
+            rfonts.set(qn("w:eastAsia"), "黑体")
+            if level == "1" and not first_h1_seen:
+                run.font.size = Pt(MANUAL_COVER_TITLE_SIZE)
+                first_h1_seen = True
+            elif level == "1":
+                run.font.size = Pt(MANUAL_H1_SIZE)
+            elif level == "2":
+                run.font.size = Pt(MANUAL_H2_SIZE)
+            else:
+                run.font.size = Pt(MANUAL_H3_SIZE)
+
+
+def add_header_numpages(document: Any) -> None:
+    """页眉追加「共 NUMPAGES 页」域（页码域必须在页眉部件中）。"""
+    section = document.sections[0]
+    header = section.header
+    para = header.paragraphs[-1] if header.paragraphs else header.add_paragraph()
+    run = para.add_run(" / 共 ")
+    set_run_font(run, "SimSun", 9)
+    field_run = OxmlElement("w:r")
+    begin = OxmlElement("w:fldChar")
+    begin.set(qn("w:fldCharType"), "begin")
+    instr = OxmlElement("w:instrText")
+    instr.set(qn("xml:space"), "preserve")
+    instr.text = " NUMPAGES "
+    end = OxmlElement("w:fldChar")
+    end.set(qn("w:fldCharType"), "end")
+    field_run.append(begin)
+    field_run.append(instr)
+    field_run.append(end)
+    para._p.append(field_run)
+    tail = para.add_run(" 页")
+    set_run_font(tail, "SimSun", 9)
+
+
+def enable_update_fields(document: Any) -> None:
+    settings = document.settings.element
+    if settings.find(qn("w:updateFields")) is None:
+        el = OxmlElement("w:updateFields")
+        el.set(qn("w:val"), "true")
+        settings.append(el)
+
+
+def apply_manual_structure(document: Any, software_name: str, version: str, copyright_holder: str, compile_date: str) -> None:
+    literalize_numbering(document)
+    insert_manual_cover(document, software_name, version, copyright_holder, compile_date)
+    insert_manual_toc(document)
+    set_manual_heading_font(document)
+    add_header_numpages(document)
+    enable_update_fields(document)
+
+
+def build_manual_docx_python(
+    md_path: Path,
+    out_path: Path,
+    base_dir: Path,
+    software_name: str,
+    version: str,
+    copyright_holder: str = "",
+    compile_date: str = "",
+) -> None:
     document = Document()
     configure_a4(document)
-    set_normal_font(document, "SimSun", 10.5)
+    set_normal_font(document, "SimSun", MANUAL_BODY_SIZE)
     set_style_black(document)
     set_code_header(document, software_name, version)
     lines = md_path.read_text(encoding="utf-8").splitlines()
@@ -651,17 +821,18 @@ def build_manual_docx_python(md_path: Path, out_path: Path, base_dir: Path, soft
         if re.match(r"^[-*+]\s+", stripped):
             p = document.add_paragraph(style="List Bullet")
             run = p.add_run(re.sub(r"^[-*+]\s+", "", stripped))
-            set_run_font(run, "SimSun", 10.5)
+            set_run_font(run, "SimSun", MANUAL_BODY_SIZE)
             continue
         if re.match(r"^\d+\.\s+", stripped):
             p = document.add_paragraph(style="List Number")
             run = p.add_run(re.sub(r"^\d+\.\s+", "", stripped))
-            set_run_font(run, "SimSun", 10.5)
+            set_run_font(run, "SimSun", MANUAL_BODY_SIZE)
             continue
         p = document.add_paragraph()
         run = p.add_run(stripped)
-        set_run_font(run, "SimSun", 10.5)
+        set_run_font(run, "SimSun", MANUAL_BODY_SIZE)
     flush_table()
+    apply_manual_structure(document, software_name, version, copyright_holder, compile_date)
     force_black_document(document)
     document.save(out_path)
 
@@ -702,9 +873,17 @@ def build_code_docx(md_path: Path, out_path: Path, software_name: str, version: 
     normalize_docx_text_color(out_path)
 
 
-def build_manual_docx(md_path: Path, out_path: Path, base_dir: Path, software_name: str, version: str) -> None:
+def build_manual_docx(
+    md_path: Path,
+    out_path: Path,
+    base_dir: Path,
+    software_name: str,
+    version: str,
+    copyright_holder: str = "",
+    compile_date: str = "",
+) -> None:
     if DOCX_AVAILABLE:
-        build_manual_docx_python(md_path, out_path, base_dir, software_name, version)
+        build_manual_docx_python(md_path, out_path, base_dir, software_name, version, copyright_holder, compile_date)
     else:
         build_with_pandoc(md_path, out_path, code_mode=False)
         add_header_to_existing_docx(out_path, f"{software_name} {version}")
@@ -739,7 +918,14 @@ def docx_checks(skill_dir: Path, outputs: list[Path]) -> list[str]:
     return notes
 
 
-def build_all(workdir: Path, software_name: str, version: str, skip_preview: bool) -> dict[str, Any]:
+def build_all(
+    workdir: Path,
+    software_name: str,
+    version: str,
+    skip_preview: bool,
+    copyright_holder: str = "",
+    compile_date: str = "",
+) -> dict[str, Any]:
     workdir = ensure_dir(workdir)
     draft_dir = workdir / "草稿"
     final_dir = ensure_dir(workdir / "正式资料")
@@ -795,7 +981,7 @@ def build_all(workdir: Path, software_name: str, version: str, skip_preview: boo
                 tmp_manual = Path(tmp.name)
             manual_source = tmp_manual
         try:
-            build_manual_docx(manual_source, manual_out, draft_dir, final_software_name, final_version)
+            build_manual_docx(manual_source, manual_out, draft_dir, final_software_name, final_version, copyright_holder, compile_date)
         finally:
             if tmp_manual:
                 tmp_manual.unlink(missing_ok=True)
@@ -835,6 +1021,8 @@ def main() -> None:
     parser.add_argument("--software-name", required=True)
     parser.add_argument("--version", default="V1.0")
     parser.add_argument("--skip-preview", action="store_true")
+    parser.add_argument("--copyright-holder", default="", help="封面著作权人（可选）")
+    parser.add_argument("--compile-date", default="", help="封面编写日期，如 2026年12月（可选）")
     args = parser.parse_args()
 
     workdir = Path(args.workdir)
@@ -846,7 +1034,7 @@ def main() -> None:
             print(f"- {issue}")
         raise SystemExit(2)
 
-    result = build_all(workdir, args.software_name, args.version, args.skip_preview)
+    result = build_all(workdir, args.software_name, args.version, args.skip_preview, args.copyright_holder, args.compile_date)
     print(f"OK final materials: {Path(args.workdir) / '正式资料'}")
     for output in result["outputs"]:
         print(output)
