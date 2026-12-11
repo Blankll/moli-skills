@@ -96,8 +96,8 @@ docs/moli/copyright-v1/
 **物理格式**
 - 纸张：A4 (297mm × 210mm)
 - 页边距：上2.5cm 下2.5cm 左2.5cm 右2.5cm
-- 字体：宋体 10.5pt（五号）
-- 行高：根据 A4 可用高度计算，使 50 行恰好填满页面（约 4.7mm/行），避免底部空白
+- 字体：宋体 10.5pt（五号），字重固定为 Songti.ttc 默认 face（fpdf2 嵌入 SongtiSCBlack，与已过审材料一致）；不得换成 Regular/Light 等其他字重
+- 行高：固定 (297 − 25 − 12.5) mm ÷ 50 ≈ 5.19mm/行（14.71pt），全文档所有页面一致；禁止按每页折行数自适应（会造成行距逐页漂移）
 - 编码：UTF-8
 
 **页眉**
@@ -108,10 +108,14 @@ docs/moli/copyright-v1/
 
 **内容**
 - 总页数：正好 60 页（前 30 页 + 后 30 页），不足 60 页提交全部
-- 每页 ≥ 50 行有效代码，无空行，无注释
+- 每页 ≥ 50 行有效代码，无空行，无注释，无任何标记行（含 `// File:` 分隔符——版权中心口径是纯代码流，文件边界不加标记）
 - 最后一页以完整模块结束（如 `};`）
 - 代码来自真实项目文件
 - 剔除 node_modules、dist、build、mockData、模板文件
+
+**生成方式（强制）**
+
+源代码 PDF 必须由 `scripts/build_source_pdf.py` 生成（`--project` / `--selection` / `--software-name` / `--version` / `--out`），版式已按通过版权中心审核的金标准固化。禁止 agent 即兴编写排版脚本、改用其他库重新排版，或修改脚本内物理参数。草稿 Markdown / 代码 DOCX 仅供 review，最终提交以该脚本产出为准。
 
 **代码组织**
 - 按入口文件→根组件→配置→页面→组件→API→工具函数排序
@@ -383,6 +387,7 @@ python3 $MOLI_SKILLS_DIR/moli-cn-copyright/scripts/validate_materials.py \
 
 | 脚本 | 用途 |
 |---|---|
+| `build_source_pdf.py` | 源代码 PDF 唯一排版脚本（金标准版式，零注释零标记行） |
 | `validate_materials.py` | 33 条规则合规验证 |
 | `build_docx_from_md.py` | Markdown → 正式 DOCX |
 | `extract_code_material.py` | 抽取代码并排版 |
