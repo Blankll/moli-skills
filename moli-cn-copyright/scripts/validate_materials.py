@@ -745,6 +745,22 @@ class CopyrightValidator:
             detail
         ))
 
+    def _rule_no_adhoc_scripts(self):
+        """R-PR-01: 草稿目录无即兴排版脚本（最终材料以 skill 标准脚本产物为准）"""
+        draft_dir = self.workdir.parent / "草稿" if self.workdir.name == "正式资料" else None
+        if not draft_dir or not draft_dir.is_dir():
+            return
+        adhoc = [f.name for f in sorted(draft_dir.glob("*.py")) if not f.name.startswith(".")]
+        passed = not adhoc
+        if passed:
+            detail = "✅ 无即兴脚本"
+        else:
+            detail = (
+                f"⚠️ 发现即兴脚本: {', '.join(adhoc[:4])} —— 即兴排版是历次版式返工的根源，"
+                "最终材料应以 skill 标准脚本（build_source_pdf.py / build_docx_from_md.py）产物为准，确认无用后删除"
+            )
+        self.results.append(CheckResult("R-PR-01", passed, "warning", "草稿目录无即兴排版脚本", detail))
+
     def _resolve_copyright_holder(self) -> str:
         """著作权人：优先 --copyright-holder，其次解析 申请表信息.txt 的「著作权人」字段。"""
         holder = getattr(self, 'copyright_holder', None)
@@ -1382,6 +1398,9 @@ class CopyrightValidator:
         # Phase 5: 2026 Policies
         self._rule_policy_ai_declaration()
         self._rule_policy_open_source()
+
+        # Phase 6: 流程门禁
+        self._rule_no_adhoc_scripts()
 
         return self.results
 
