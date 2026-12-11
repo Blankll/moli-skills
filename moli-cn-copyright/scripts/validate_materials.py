@@ -745,15 +745,33 @@ class CopyrightValidator:
             detail
         ))
 
+    def _resolve_copyright_holder(self) -> str:
+        """著作权人：优先 --copyright-holder，其次解析 申请表信息.txt 的「著作权人」字段。"""
+        holder = getattr(self, 'copyright_holder', None)
+        if holder:
+            return holder
+        if self._application_txt_path:
+            try:
+                text = open(self._application_txt_path, encoding='utf-8').read()
+                m = re.search(r'著作权人[：:]\s*(.+)', text)
+                if m:
+                    return m.group(1).strip()
+            except OSError:
+                pass
+        return ''
+
     def _rule_pdf_no_third_party_names(self):
-        """R-SC-10: 代码中无第三方公司/个人名称"""
+        """R-SC-10: 代码中无第三方公司/个人名称（著作权人自身出现不计）"""
         if not self._source_pdf_path:
             return
         text = self._extract_pdf_text(self._source_pdf_path, 1, 3)
-        # Common company-related patterns that shouldn't appear (except the copyright holder)
+        holder = self._resolve_copyright_holder()
+        if holder:
+            for variant in {holder.strip(), re.split(r'[（(]', holder.strip())[0]}:
+                if variant and len(variant) >= 4:
+                    text = text.replace(variant, '')
         forbidden = re.findall(r'有限公司|股份有限公司|有限责任公司|科技公司|集团|工作室', text[:1000])
-        # Filter out the copyright holder itself
-        actual_forbidden = [f for f in forbidden if not any(owner in text[:200] for owner in ['沃泰森', 'WENTSEN'])]
+        actual_forbidden = forbidden
         passed = len(actual_forbidden) == 0
         self.results.append(CheckResult(
             "R-SC-10", passed, "error",
@@ -1454,22 +1472,22 @@ def main():
 版本: {VERSION}
 示例:
   # 验证当前目录下的软著材料
-  python3 validate_materials.py --software-name "山野集-菌迹软件" --version V1.0
+  python3 validate_materials.py --software-name "示例软件" --version V1.0
 
   # 指定工作目录
   python3 validate_materials.py --workdir /path/to/materials --software-name "XXX软件" --version V1.0
 
   # 输出JSON格式报告
-  python3 validate_materials.py --software-name "山野集-菌迹软件" --version V1.0 --format json
+  python3 validate_materials.py --software-name "示例软件" --version V1.0 --format json
 
   # 简化模式（仅检查源代码PDF）
-  python3 validate_materials.py --software-name "山野集-菌迹软件" --version V1.0 --mode source-only
+  python3 validate_materials.py --software-name "示例软件" --version V1.0 --mode source-only
         """
     )
     parser.add_argument('--workdir', default='.',
                         help='软著材料所在目录（默认: 当前目录）')
     parser.add_argument('--software-name', default='',
-                        help='软件全称（如: 山野集-菌迹软件）')
+                        help='软件全称（如: 示例软件）')
     parser.add_argument('--version', default='',
                         help='版本号（如: V1.0）')
     parser.add_argument('--format', choices=['text', 'json'], default='text',
@@ -1483,6 +1501,8 @@ def main():
                         help='修复中文正文中混用的半角标点为全角')
     parser.add_argument('--expected-pages', type=int, default=None,
                         help='全量抽取代码材料总页数（代码提取清单 total_pages），提供后启用 R-AP-06 页数口径校验')
+    parser.add_argument('--copyright-holder', default='',
+                        help='著作权人名称（缺省时从 申请表信息.txt 的「著作权人」字段解析），R-SC-10 据此豁免权利人自身出现')
 
     args = parser.parse_args()
 
@@ -1502,6 +1522,7 @@ def main():
         sys.exit(0)
 
     validator.expected_pages = args.expected_pages
+    validator.copyright_holder = args.copyright_holder
     validator.run_all()
 
     report = validator.print_report(format=args.format)
