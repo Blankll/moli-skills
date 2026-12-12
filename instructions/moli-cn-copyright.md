@@ -132,7 +132,9 @@ docs/moli/copyright-v1/
 - 正文字体：宋体 12pt（小四）
 - 正文行距：1.5 倍行距
 - 段落缩进：首行缩进 2 字符
-- 标题字体：黑体加粗——封面主标题 22pt / 封面文档类型 18pt / 一级标题 18pt / 二级标题 14pt（口径③固化过审实践）
+- 封面：宋体居中——产品名 22pt 加粗、「操作手册」18pt 加粗、版本号/著作权人/开发完成日期 12pt 不加粗，标题前 3 个空行留白；封面信息由 --copyright-holder / --completion-date 提供
+- 标题字体：正文章节标题黑体加粗 14pt（过审件正文标题用 Heading 2 样式 14pt，一级标题不是 18pt）
+- 页眉：段落式——左「统一名称 版本号」9pt 宋体，右 PAGE 域（纯页码），段落底边框作分隔线；不用表格页眉（WPS 会显示框线）
 - 标题颜色：黑色
 - 页眉：软件全称 + 版本号，宋体 9pt
 - 页眉页码：使用 Word 域代码 PAGE/NUMPAGES
@@ -350,7 +352,27 @@ python3 $MOLI_SKILLS_DIR/moli-cn-copyright/scripts/validate_materials.py \
   --output docs/moli/copyright-v1/验证报告.md
 ```
 
-**报告必须落盘**：每次验证都以 `--output` 覆盖保存到 `docs/moli/copyright-vN/验证报告.md`，没有落盘报告视为 validate 步骤未执行。`--software-name` 传统一名称（口径①），一旦确认，所有材料（申请表信息.txt、文件名、源代码 PDF 页眉、手册标题/页眉、截图）必须用同一名称，禁止混用后缀。
+**报告必须落盘**：每次验证都以 `--output` 覆盖保存到 `docs/moli/copyright-vN/验证报告.md`，没有落盘报告视为 validate 步骤未执行。
+
+合规验证之后追加**版式指纹终检**（validator 只校合规元数据，视觉版式靠它与过审件基线比对）：
+
+```bash
+python3 $MOLI_SKILLS_DIR/moli-cn-copyright/scripts/check_layout_profile.py \
+  --workdir docs/moli/copyright-v1/正式资料 \
+  --software-name "统一名称" --version V1.0 --expected-pages 60
+```
+
+指纹基线在 `references/gold_layout.json`（过审件实测）。
+
+补完截图并在 WPS 导出 PDF 后，追加**提交版终检**（零新增依赖，PyMuPDF 直接检最终文件）：
+
+```bash
+python3 $MOLI_SKILLS_DIR/moli-cn-copyright/scripts/check_layout_profile.py \
+  --workdir docs/moli/copyright-v1/正式资料 \
+  --software-name "统一名称" --version V1.0 --final-pdf
+```
+
+--final-pdf 自动检测 正式资料/ 下的 *操作手册*.pdf，检查截图占位残留/空白页/页数/页眉/目录页码与实际章节位置一致，并在 copyright-vN/终检页图/ 逐页出 PNG 供人工最后翻页确认。**交付前三绿：validate 33 条 + 版式指纹 + 提交版终检。**`--software-name` 传统一名称（口径①），一旦确认，所有材料（申请表信息.txt、文件名、源代码 PDF 页眉、手册标题/页眉、截图）必须用同一名称，禁止混用后缀。
 
 将结果以可读格式呈现给用户：
 
@@ -394,7 +416,7 @@ python3 $MOLI_SKILLS_DIR/moli-cn-copyright/scripts/validate_materials.py \
 | 脚本 | 用途 |
 |---|---|
 | `build_source_pdf.py` | 源代码 PDF 唯一排版脚本（金标准版式，零注释零标记行） |
-| `validate_materials.py` | 32 条规则合规验证（含 R-AP-06 页数口径） |
+| `validate_materials.py` | 33 条规则合规验证（含 R-AP-06 页数口径、R-PR-01 即兴脚本检测） |
 | `build_docx_from_md.py` | Markdown → 正式 DOCX |
 | `extract_code_material.py` | 抽取代码并排版 |
 | `check_environment.py` | 环境检测 |
@@ -407,7 +429,7 @@ python3 $MOLI_SKILLS_DIR/moli-cn-copyright/scripts/validate_materials.py \
 
 | 文件 | 内容 |
 |---|---|
-| `validation_rules_compendium.md` | 33 条综合校验规则大全 |
+| `validation_rules_compendium.md` | 校验规则大全 |
 | `copyright_material_rules.md` | 源代码页眉、页数、行数规则 |
 | `code_selection_rules.md` | 代码抽取优先级和排除项 |
 | `manual_structure.md` | 操作手册章节结构和写作规范 |

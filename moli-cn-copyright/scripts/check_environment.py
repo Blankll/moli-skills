@@ -41,6 +41,9 @@ def module_available(name: str) -> bool:
 
 def check_environment(skill_dir: Path) -> dict[str, Any]:
     python_docx = module_available("docx")
+    fpdf2_ok = module_available("fpdf")
+    pymupdf_ok = module_available("fitz")
+    soffice_ok, soffice_version = command_version(["soffice", "--version"])
     pandoc_ok, pandoc_version = command_version(["pandoc", "--version"])
     dotnet_ok, dotnet_version = command_version(["dotnet", "--version"])
     docx_ready, docx_output = run_docx_env(skill_dir)
@@ -62,10 +65,14 @@ def check_environment(skill_dir: Path) -> dict[str, Any]:
             "pandoc_preview": pandoc_ok,
             "docx_openxml_full": docx_ready,
             "dotnet_sdk": dotnet_ok,
+            "fpdf2_source_pdf": fpdf2_ok,
+            "pymupdf_layout_profile": pymupdf_ok,
+            "soffice_render": soffice_ok,
         },
         "versions": {
             "pandoc": pandoc_version,
             "dotnet": dotnet_version,
+            "soffice": soffice_version,
         },
         "final_docx_mode": final_docx_mode,
         "recommendation": (
@@ -102,6 +109,9 @@ def write_markdown(path: Path, data: dict[str, Any]) -> None:
         f"- pandoc 预览：{'可用' if caps['pandoc_preview'] else '不可用'}（{data['versions']['pandoc']}）",
         f"- .NET SDK：{'可用' if caps['dotnet_sdk'] else '不可用'}（{data['versions']['dotnet']}）",
         f"- DOCX OpenXML 完整环境：{'可用' if caps['docx_openxml_full'] else '不可用'}",
+        f"- fpdf2（源代码 PDF 排版）：{'可用' if caps['fpdf2_source_pdf'] else '不可用'}（缺失时 pip install fpdf2）",
+        f"- PyMuPDF（版式指纹校验）：{'可用' if caps['pymupdf_layout_profile'] else '不可用'}（缺失时 pip install PyMuPDF）",
+        f"- LibreOffice（渲染终检/TOC 精确页码）：{'可用' if caps['soffice_render'] else '不可用'}（缺失时 brew install --cask libreoffice）",
         "",
         "## 建议",
         "",

@@ -1,0 +1,32 @@
+{
+  "manual": {
+    "cover_empty_leading": 3,
+    "cover_sequence": [
+      {"bold": true, "center": true, "size": 22.0},
+      {"bold": true, "center": true, "size": 18.0},
+      {"bold": false, "center": true, "size": 12.0},
+      {"bold": false, "center": true, "size": 12.0},
+      {"bold": false, "center": true, "size": 12.0}
+    ],
+    "cover_font_contains": "SimSun",
+    "header": {"tables": 0, "has_page_field": true, "has_bottom_border": true, "name_prefix": true},
+    "normal_line_spacing": 1.5,
+    "normal_body_size": 12.0,
+    "heading": {"size": 14.0, "east_asia": "黑体", "bold": true, "space_before": 12.0, "space_after": 6.0},
+    "body_first_line_indent_pt": 24.0,
+    "body_indent_ratio_min": 0.8,
+    "table": {"style": "Table Grid", "cell_size": 10.5, "header_bold": true},
+    "toc": {"leader": "DOTS", "right_tab_cm": 14.66, "prefilled_page_numbers": true},
+    "update_fields": true
+  },
+  "source_pdf": {
+    "leading_pt": 14.71,
+    "leading_tolerance": 0.3,
+    "leading_drift_max": 0.3,
+    "body_size": 10.5,
+    "header_size": 9.0,
+    "font_contains": "Songti",
+    "first_body_row_y": 34.8,
+    "first_row_tolerance": 3.0
+  }
+}
