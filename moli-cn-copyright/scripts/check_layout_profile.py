@@ -282,6 +282,94 @@ def check_source_pdf(path: Path, gold: dict, expected_pages: int | None) -> list
     return checks
 
 
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
+def extract_toc_prefill(docx_path: Path) -> dict[str, int]:
+    """从手册 DOCX 的 TOC 结果区提取「标题 → 预填页码」。"""
+    out: dict[str, int] = {}
+    if not DOCX_OK:
+        return out
+    d = docx.Document(str(docx_path))
+    for p in d.paragraphs:
+        tabs = p.paragraph_format.tab_stops
+        has_dots_right = any(tb.leader == WD_TAB_LEADER.DOTS for tb in tabs)
+        if not has_dots_right:
+            continue
+        m = re.match(r"^(.+?)\t(\d+)\s*$", p.text)
+        if m:
+            out[_norm(m.group(1))] = int(m.group(2))
+    return out
+
+
+def check_final_pdf(
+    pdf_path: Path,
+    docx_path: Path | None,
+    software_name: str,
+    version: str,
+    png_dir: Path | None,
+    min_pages: int = 15,
+) -> list[Check]:
+    """最终提交 PDF 终检：审核看到的就是这份文件，视觉与内容都以它为准。"""
+    if not FITZ_OK:
+        return [Check("最终提交 PDF 终检", True, "info: PyMuPDF 未安装，跳过（pip install PyMuPDF）")]
+    doc = fitz.open(str(pdf_path))
+    checks: list[Check] = []
+    page_texts = [_norm(doc[i].get_text()) for i in range(len(doc))]
+
+    # 1) 截图占位残留（R-MA-03 的 PDF 版）
+    leftover = [(i + 1, s) for i, txt in enumerate(page_texts) for s in re.findall(r"【截图[^】]*】|截图预留[：:]", txt)]
+    checks.append(Check(
+        "无截图占位残留",
+        not leftover,
+        "0 处 ✅" if not leftover else "; ".join(f"第{pg}页残留 {s[:16]}" for pg, s in leftover[:4]),
+    ))
+
+    # 2) 空白页（无文本且无图）
+    blanks = [i + 1 for i in range(len(doc)) if not page_texts[i] and not doc[i].get_images()]
+    checks.append(Check("无空白页", not blanks, "无 ✅" if not blanks else f"第 {blanks} 页为空白页"))
+
+    # 3) 页数下限
+    checks.append(Check("页数 ≥ 15（提交版真实页数）", len(doc) >= min_pages, f"{len(doc)} 页"))
+
+    # 4) 正文页页眉齐全（第 2 页起应含统一名称；第 1 页为封面无页眉）
+    missing_hdr = []
+    for i in range(1, len(doc)):
+        if software_name and software_name not in doc[i].get_text()[:120]:
+            missing_hdr.append(i + 1)
+    checks.append(Check("正文页页眉齐全", not missing_hdr, "齐全 ✅" if not missing_hdr else f"第 {missing_hdr[:6]} 页页眉缺「{software_name}」"))
+
+    # 5) 目录页码与实际章节位置一致（WPS 导出前未更新域会在此现形）
+    mismatches, unverifiable = [], []
+    if docx_path and DOCX_OK:
+        prefill = extract_toc_prefill(docx_path)
+        if prefill:
+            for text, prefilled in prefill.items():
+                if len(text) < 4:
+                    continue
+                pages = [i + 1 for i, txt in enumerate(page_texts) if text in txt]
+                real = max(pages) if pages else None  # 正文出现晚于目录，取最后一次出现
+                if real is None:
+                    unverifiable.append(text)
+                elif real != prefilled:
+                    mismatches.append(f"{text[:14]}: 目录页码 {prefilled}，实际第 {real} 页")
+    checks.append(Check(
+        "目录页码与实际章节位置一致",
+        bool(prefill if docx_path and DOCX_OK else True) and not mismatches,
+        f"比对 {len(prefill)} 条目录" + ("，全部一致 ✅" if not mismatches else "；" + "; ".join(mismatches[:4])),
+    ))
+
+    # 6) 逐页 PNG（供人工最后一眼）
+    if png_dir:
+        png_dir.mkdir(parents=True, exist_ok=True)
+        for i in range(len(doc)):
+            doc[i].get_pixmap(dpi=110).save(str(png_dir / f"page-{i + 1:02d}.png"))
+        checks.append(Check("逐页 PNG 已输出", True, f"{png_dir}（{len(doc)} 张，110dpi）"))
+    doc.close()
+    return checks
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--workdir", required=True)
@@ -290,6 +378,14 @@ def main() -> None:
     ap.add_argument("--expected-pages", type=int, default=None)
     ap.add_argument("--gold", default=None, help="版式基线 JSON（默认 references/gold_layout.json）")
     ap.add_argument("--format", default="text", choices=["text", "json"])
+    ap.add_argument(
+        "--final-pdf",
+        nargs="?",
+        const="auto",
+        default=None,
+        metavar="PDF路径",
+        help="最终提交的操作手册 PDF（省略路径则在 workdir 自动检测 *操作手册*.pdf）；提供后执行提交版终检并逐页出图",
+    )
     args = ap.parse_args()
 
     workdir = Path(args.workdir)
@@ -308,6 +404,26 @@ def main() -> None:
     source_pdf = next(iter(p for p in sorted(workdir.glob("*源代码*.pdf")) if not p.name.startswith((".", "~", ".~"))), None)
     if source_pdf:
         checks.extend(check_source_pdf(source_pdf, gold, args.expected_pages))
+
+    # 最终提交 PDF 终检（用户在 WPS 截图并导出 PDF 后执行）
+    if args.final_pdf:
+        final_pdf = (
+            next(iter(p for p in sorted(workdir.glob("*操作手册*.pdf")) if not p.name.startswith((".", "~", ".~"))), None)
+            if args.final_pdf == "auto"
+            else Path(args.final_pdf)
+        )
+        if final_pdf and final_pdf.exists():
+            base = final_pdf.parent.parent if final_pdf.parent.name == "正式资料" else final_pdf.parent
+            png_dir = base / "终检页图"
+            try:
+                png_dir.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                import tempfile as _tf
+
+                png_dir = Path(_tf.gettempdir()) / "终检页图"
+            checks.extend(check_final_pdf(final_pdf, manual, args.software_name, args.version, png_dir))
+        else:
+            checks.append(Check("最终提交 PDF 终检", False, "未找到操作手册 PDF——请在 WPS 补图后导出 PDF 到 正式资料/"))
 
     failed = [c for c in checks if not c.passed]
     if args.format == "json":

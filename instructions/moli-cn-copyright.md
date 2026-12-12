@@ -362,7 +362,17 @@ python3 $MOLI_SKILLS_DIR/moli-cn-copyright/scripts/check_layout_profile.py \
   --software-name "统一名称" --version V1.0 --expected-pages 60
 ```
 
-指纹基线在 `references/gold_layout.json`（过审件实测）。交付前两项全绿：validate 33 条 + 版式指纹。`--software-name` 传统一名称（口径①），一旦确认，所有材料（申请表信息.txt、文件名、源代码 PDF 页眉、手册标题/页眉、截图）必须用同一名称，禁止混用后缀。
+指纹基线在 `references/gold_layout.json`（过审件实测）。
+
+补完截图并在 WPS 导出 PDF 后，追加**提交版终检**（零新增依赖，PyMuPDF 直接检最终文件）：
+
+```bash
+python3 $MOLI_SKILLS_DIR/moli-cn-copyright/scripts/check_layout_profile.py \
+  --workdir docs/moli/copyright-v1/正式资料 \
+  --software-name "统一名称" --version V1.0 --final-pdf
+```
+
+--final-pdf 自动检测 正式资料/ 下的 *操作手册*.pdf，检查截图占位残留/空白页/页数/页眉/目录页码与实际章节位置一致，并在 copyright-vN/终检页图/ 逐页出 PNG 供人工最后翻页确认。**交付前三绿：validate 33 条 + 版式指纹 + 提交版终检。**`--software-name` 传统一名称（口径①），一旦确认，所有材料（申请表信息.txt、文件名、源代码 PDF 页眉、手册标题/页眉、截图）必须用同一名称，禁止混用后缀。
 
 将结果以可读格式呈现给用户：
 
